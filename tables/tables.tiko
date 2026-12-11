@@ -1,0 +1,154 @@
+#module "tables"
+#import "std/containers"
+#import "std/strings"
+using containers
+
+'' csv/tables -- a CSV text with a header row, read by column name.
+''
+''     #import "csv/tables"
+''     dim as tables.Table t
+''     if tables.Parse( "name;qty" & !"\n" & "apple;3" & !"\n", t ) then   '' ';' is sniffed
+''         print t.Field( 0, "qty" )                                     '' 3
+''     end if
+''
+'' The splitting is std's: strings.SplitCsv (RFC 4180 -- quoted separators, doubled quotes,
+'' newlines inside quotes, CRLF or LF). This module adds the header: columns by name, every
+'' row the header's width (a short row padded with "", a long one cut, and counted in
+'' Ragged( )), the separator found when not given, and the table written back.
+
+public type Table
+    declare function RowCount( ) as integer
+    declare function ColumnCount( ) as integer
+    '' The column a header names, 0-based; -1 when none does. Names compare exactly.
+    declare function Column( byref name_ as const ustring ) as integer
+    declare function Name( byval col as integer ) as ustring
+    '' A cell; "" outside the table.
+    declare function Cell( byval row as integer, byval col as integer ) as ustring
+    declare function Field( byval row as integer, byref name_ as const ustring ) as ustring
+    '' Rows that were not the header's width when read.
+    declare function Ragged( ) as integer
+    declare function Separator( ) as ustring
+
+    as Array( of ustring ) header_
+    as Array( of ustring ) cells_
+    as integer ragged_
+    as ustring sep_
+end type
+
+function Table.RowCount( ) as integer
+    if header_.Count = 0 then return 0
+    return cells_.Count \ header_.Count
+end function
+
+function Table.ColumnCount( ) as integer
+    return header_.Count
+end function
+
+function Table.Column( byref name_ as const ustring ) as integer
+    for i as integer = 0 to header_.Count - 1
+        if header_[i] = name_ then return i
+    next
+    return -1
+end function
+
+function Table.Name( byval col as integer ) as ustring
+    if (col < 0) orelse (col >= header_.Count) then return ""
+    return header_[col]
+end function
+
+function Table.Cell( byval row as integer, byval col as integer ) as ustring
+    if (row < 0) orelse (row >= RowCount( )) orelse (col < 0) orelse (col >= header_.Count) then return ""
+    return cells_[row * header_.Count + col]
+end function
+
+function Table.Field( byval row as integer, byref name_ as const ustring ) as ustring
+    return Cell( row, Column( name_ ) )
+end function
+
+function Table.Ragged( ) as integer
+    return ragged_
+end function
+
+function Table.Separator( ) as ustring
+    return sep_
+end function
+
+'' THE SEPARATOR of a text: of ',' ';' TAB and '|', the one that splits its first records
+'' (at most 20) into the same number of fields, more than one; the most fields wins, ','
+'' a tie. ',' when none does.
+public function Sniff( byref text as const ustring ) as ustring
+    dim as ustring cands(0 to 3) = { ",", ";", !"\t", "|" }
+    dim as ustring best = ","
+    dim as integer bestN = 1
+    '' The head only: sniffing a large file should not split all of it four times.
+    dim as ustring head_ = left( text, 8192 )
+    for c as integer = 0 to 3
+        dim as Array( of strings.CsvURow ) rows = strings.SplitCsv( head_, cands(c) )
+        if rows.Count = 0 then continue for
+        dim as integer last_ = rows.Count - 1
+        if last_ > 19 then last_ = 19
+        '' The head may cut the last record short: leave it out when there are others.
+        if (len( text ) > len( head_ )) andalso (last_ > 0) andalso (last_ = rows.Count - 1) then last_ -= 1
+        dim as integer n = rows[0].fields.Count
+        dim as boolean same = (n > 1)
+        for r as integer = 1 to last_
+            if (rows[r].fields.Count = 1) andalso (len( rows[r].fields[0] ) = 0) then continue for
+            if rows[r].fields.Count <> n then same = false
+        next
+        if same andalso (n > bestN) then
+            best = cands(c)
+            bestN = n
+        end if
+    next
+    return best
+end function
+
+'' READ a text into t: the first record is the header. sep "" sniffs it. False when the text
+'' is malformed (an unclosed quote) or has no header; t is then empty.
+public function Parse( byref text as const ustring, byref t as Table, byref sep as const ustring = "" ) as boolean
+    t.header_.Clear( )
+    t.cells_.Clear( )
+    t.ragged_ = 0
+    t.sep_ = sep
+    if len( t.sep_ ) = 0 then t.sep_ = Sniff( text )
+    dim as Array( of strings.CsvURow ) rows = strings.SplitCsv( text, t.sep_ )
+    if rows.Count = 0 then return false
+    for i as integer = 0 to rows[0].fields.Count - 1
+        t.header_.Push( rows[0].fields[i] )
+    next
+    if (t.header_.Count = 1) andalso (len( t.header_[0] ) = 0) then
+        t.header_.Clear( )
+        return false
+    end if
+    dim as integer w = t.header_.Count
+    for r as integer = 1 to rows.Count - 1
+        dim as integer n = rows[r].fields.Count
+        '' A blank line -- the text's last, after its final newline, or one inside -- is no row.
+        if (n = 1) andalso (len( rows[r].fields[0] ) = 0) then continue for
+        if n <> w then t.ragged_ += 1
+        for c as integer = 0 to w - 1
+            if c < n then t.cells_.Push( rows[r].fields[c] ) else t.cells_.Push( "" )
+        next
+    next
+    return true
+end function
+
+'' WRITE a table back as CSV text: the header, then each row, quoted where RFC 4180 needs
+'' it, records ending with CRLF unless lf. sep "" is the separator it was read with.
+public function ToText( byref t as Table, byref sep as const ustring = "", byval lf as boolean = false ) as ustring
+    dim as ustring s = sep
+    if len( s ) = 0 then s = t.sep_
+    if len( s ) = 0 then s = ","
+    dim as ustring eol = !"\r\n"
+    if lf then eol = !"\n"
+    dim as ustring out_ = strings.JoinCsvRow( t.header_, s ) & eol
+    dim as Array( of ustring ) row
+    for r as integer = 0 to t.RowCount( ) - 1
+        row.Clear( )
+        for c as integer = 0 to t.ColumnCount( ) - 1
+            row.Push( t.Cell( r, c ) )
+        next
+        out_ &= strings.JoinCsvRow( row, s ) & eol
+    next
+    return out_
+end function

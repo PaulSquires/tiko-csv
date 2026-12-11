@@ -1,0 +1,55 @@
+#import "std/testing"
+#import "csv/tables"
+
+test "columns by name, the separator sniffed"
+    dim as tables.Table t
+    testing.Expect( tables.Parse( !"name;qty;note\napple;3;red\npear;12;\"green; ripe\"\n", t ) )
+    testing.Expect( t.Separator( ) = ";" )
+    testing.Expect( t.RowCount( ) = 2 )
+    testing.Expect( t.ColumnCount( ) = 3 )
+    testing.Expect( t.Column( "qty" ) = 1 )
+    testing.Expect( t.Column( "missing" ) = -1 )
+    testing.Expect( t.Field( 1, "note" ) = "green; ripe" )
+    testing.Expect( t.Field( 0, "missing" ) = "" )
+end test
+
+test "quoted fields: doubled quotes, newlines, CRLF"
+    dim as tables.Table t
+    testing.Expect( tables.Parse( !"a,b\r\n\"say \"\"hi\"\"\",\"two\nlines\"\r\n", t ) )
+    testing.Expect( t.RowCount( ) = 1 )
+    testing.Expect( t.Cell( 0, 0 ) = !"say \"hi\"" )
+    testing.Expect( t.Cell( 0, 1 ) = !"two\nlines" )
+end test
+
+test "ragged rows are padded or cut, and counted"
+    dim as tables.Table t
+    testing.Expect( tables.Parse( !"a,b,c\n1,2\n1,2,3,4\n1,2,3", t ) )
+    testing.Expect( t.RowCount( ) = 3 )
+    testing.Expect( t.Ragged( ) = 2 )
+    testing.Expect( t.Cell( 0, 2 ) = "" )
+    testing.Expect( t.Cell( 1, 2 ) = "3" )
+end test
+
+test "tabs sniffed; a separator given wins"
+    dim as tables.Table t
+    testing.Expect( tables.Parse( !"x\ty\n1\t2\n", t ) )
+    testing.Expect( t.Separator( ) = !"\t" )
+    testing.Expect( tables.Parse( !"x;y\n1;2\n", t, "," ) )
+    testing.Expect( t.ColumnCount( ) = 1 )
+end test
+
+test "malformed text is refused"
+    dim as tables.Table t
+    testing.Expect( tables.Parse( !"a,b\n\"open,2\n", t ) = false )
+    testing.Expect( tables.Parse( "", t ) = false )
+    testing.Expect( t.RowCount( ) = 0 )
+end test
+
+test "written back, read back"
+    dim as tables.Table t, u
+    testing.Expect( tables.Parse( !"name|note\nx|\"a, b\"\ny|\"q\"\"q\"\n", t ) )
+    dim as ustring s = tables.ToText( t, ",", true )
+    testing.Expect( s = !"name,note\nx,\"a, b\"\ny,\"q\"\"q\"\n" )
+    testing.Expect( tables.Parse( s, u ) )
+    testing.Expect( u.Field( 1, "note" ) = !"q\"q" )
+end test
