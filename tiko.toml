@@ -1,6 +1,6 @@
 [package]
 name = "csv"
-version = "1.0.0"
+version = "1.0.1"
 description = "CSV tables with a header row: cells by column name, separator sniffing, and back to text"
 license = "MIT"
 repository = "https://github.com/PaulSquires/tiko-csv"

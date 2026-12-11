@@ -23,6 +23,8 @@ end if
 
 Module `csv/tables`:
 
+- `tables.Table` is the table type: `dim as tables.Table t`, filled by `Parse`. Its fields are
+  private in practice; read it through the methods below.
 - `Parse( text, t [, sep] ) as boolean` reads a text into a table. The first record is the
   header. Leave `sep` out to sniff the separator. Returns false for an unclosed quote or an
   empty text.
